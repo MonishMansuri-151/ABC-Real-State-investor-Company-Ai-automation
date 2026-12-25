@@ -1,0 +1,104 @@
+# ============================================
+# Environment & Secrets
+# ============================================
+.env
+.env.local
+.env.*.local
+*.env
+
+# Credentials & Keys (NEVER commit these)
+credentials/
+*.json
+!postman_collection.json
+!*.example.json
+
+# ============================================
+# Python
+# ============================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop/
+*.egg-info/
+dist/
+*.egg
+.eggs/
+
+# Virtual Environment
+.venv/
+venv/
+ENV/
+env/
+env.bak/
+venv.bak/
+
+# ============================================
+# Testing & Coverage
+# ============================================
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+tox/
+.nox/
+*.cover
+.hypothesis/
+
+# ============================================
+# Database
+# ============================================
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+
+# ============================================
+# Alembic
+# ============================================
+alembic/versions/__pycache__/
+
+# ============================================
+# Logs & Reports
+# ============================================
+logs/
+*.log
+reports/
+*.png
+*.pdf
+*.csv
+
+# ============================================
+# IDE & Editor
+# ============================================
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ============================================
+# Jupyter Notebooks
+# ============================================
+.ipynb_checkpoints/
+
+# ============================================
+# MyPy & Linters
+# ============================================
+.mypy_cache/
+.ruff_cache/
+.lint_cache/
+
+# ============================================
+# Project Specific
+# ============================================
+# Generated reports (charts, PDFs)
+reports/
+# Credentials (service account JSON)
+credentials/
+# Local database backups
+backups/

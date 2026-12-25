@@ -1,0 +1,17 @@
+# Database
+sqlalchemy>=2.0
+alembic
+pymysql
+cryptography
+
+# Config
+pydantic-settings
+python-dotenv
+
+# Google Sheets
+google-api-python-client
+google-auth
+google-auth-httplib2
+
+# test
+pytest
