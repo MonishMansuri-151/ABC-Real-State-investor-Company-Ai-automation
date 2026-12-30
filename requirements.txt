@@ -7,6 +7,7 @@ cryptography
 # Config
 pydantic-settings
 python-dotenv
+pydantic[email]
 
 # Google Sheets
 google-api-python-client
@@ -15,3 +16,15 @@ google-auth-httplib2
 
 # test
 pytest
+
+# API
+fastapi
+uvicorn[standard]
+
+
+# Charts
+matplotlib
+seaborn
+
+# AI
+groq

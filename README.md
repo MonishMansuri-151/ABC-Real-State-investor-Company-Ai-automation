@@ -536,3 +536,556 @@ Run: `pytest tests/ -v`
 - [x] 15 pytest tests — 100% pass
 - [x] `docs/phase-04-decisions.md`
 - [x] Git commit: `feat(financial): pure Python engine — ownership, profit, distribution, cashflow, variance`
+
+_________________________________________________________________________________
+
+
+
+## Phase 05 — FastAPI REST API Layer
+
+### Status: ✅ Complete
+
+### 5.1 Folder Structure
+
+app/
+├── main.py # FastAPI app entry + lifespan
+├── api/
+│ ├── deps.py # get_db dependency
+│ └── routes/
+│ ├── investors.py
+│ ├── projects.py
+│ ├── transactions.py
+│ ├── calculations.py
+│ ├── sync.py
+│ ├── reports.py
+│ ├── ai.py
+│ └── audit.py
+├── core/
+│ └── security.py # verify_api_key
+└── schemas/
+├── init.py
+├── investor.py
+├── project.py
+├── transaction.py
+├── calculation.py
+├── ai.py
+├── report.py
+├── sync.py
+└── audit.py
+
+text
+
+### 5.2 API Map (22 Endpoints)
+
+| # | Method | Endpoint | Description |
+|---|---|---|---|
+| 1 | POST | `/api/v1/investors` | Investor create |
+| 2 | GET | `/api/v1/investors` | All investors |
+| 3 | GET | `/api/v1/investors/{id}` | One investor detail |
+| 4 | POST | `/api/v1/projects` | Project create |
+| 5 | GET | `/api/v1/projects` | All projects |
+| 6 | GET | `/api/v1/transactions` | Filter by project/type |
+| 7 | POST | `/api/v1/transactions` | Transaction create |
+| 8 | GET | `/api/v1/calculations/ownership/{project_id}` | Ownership % |
+| 9 | GET | `/api/v1/calculations/profit/{project_id}` | Revenue, expenses, profit |
+| 10 | POST | `/api/v1/calculations/distribution` | Profit distribution |
+| 11 | GET | `/api/v1/calculations/cashflow/{project_id}` | Monthly cash flow |
+| 12 | GET | `/api/v1/calculations/budget/variance/{project_id}` | Budget vs actual |
+| 13 | POST | `/api/v1/sync` | Manual Sheets sync (Phase 06 full) |
+| 14 | GET | `/api/v1/sync/status` | Last sync info |
+| 15 | GET | `/api/v1/ai/anomalies` | Flagged anomalies (pending) |
+| 16 | POST | `/api/v1/ai/approve/{analysis_id}` | Human approve/reject |
+| 17 | GET | `/api/v1/reports/summary` | Full financial snapshot |
+| 18 | GET | `/api/v1/audit-logs` | Audit trail |
+| 19 | GET | `/health` | Health check (no auth) |
+
+**Note:** `/ai/analyze`, `/ai/insights`, `/ai/forecast`, `/reports/charts`, `/reports/investor/{id}` Phase 07/08 mein full honge.
+
+### 5.3 Security
+- **API Key:** `X-API-Key` header — har request pe check
+- Swagger mein **Authorize** button → key daalo
+- `.env` mein `API_KEY=dev-key`
+- Production mein JWT + role-based access (roadmap)
+
+### 5.4 Schema Decisions (Why)
+
+| Decision | Reason | Alternative Rejected |
+|---|---|---|
+| `Depends(get_db)` — per-request session | Clean state, proper cleanup (`finally: db.close()`), testable | Global session — thread-unsafe, stale data |
+| API key over JWT | Internal system, single admin. Login UI out of scope (v1) | JWT — user login flow chahiye |
+| Router-level `dependencies=[Depends(verify_api_key)]` | Ek jagah define, sab routes pe apply | Per-route — duplication |
+| `from_attributes=True` | ORM object → Pydantic conversion | Manual dict — verbose |
+| `Field(..., gt=0)` for amount | Pydantic validation — negative/zero reject | Manual `if amount <= 0` — bug-prone |
+| `pattern="^(income\|expense)$"` for type | Sirf 2 valid values | Manual check — duplicate logic |
+
+### 5.5 Cross-Questions & Answers
+
+1. **`yield` kyun, `return` kyun nahi?**
+   → `yield` = generator dependency. FastAPI request ke baad `finally` chalata hai — session close. `return` se connection leak hota hai. Classic FastAPI pattern.
+
+2. **422 vs 400 vs 401 vs 404 vs 409?**
+   → 422 = Pydantic validation fail. 400 = logic error. 401 = API key galat. 404 = not found. 409 = duplicate. 500 = unhandled exception.
+
+3. **`from_attributes=True` kya hai?**
+   → ORM object → Pydantic model conversion. SQLAlchemy object ke attributes Pydantic fields se map hote hain. Iske bina `ValidationError`.
+
+4. **FastAPI ka request lifecycle?**
+   → Request → routing → dependency injection (`get_db`, `verify_api_key`) → Pydantic validation → route function → service layer → response model serialize → JSON.
+
+5. **Async kaise kaam karta hai?**
+   → Single thread, non-blocking I/O. Event loop. Slow I/O (DB, AI call) pe thread block nahi hota — doosra request handle ho jata hai. `async def` routes.
+
+6. **Dependency Injection kya hai?**
+   → FastAPI `Depends()` se dependencies inject karta hai. `get_db` session deta hai, `verify_api_key` auth check karta hai. Testable — mock inject kar sakte hain.
+
+7. **Swagger docs auto kyun aate hain?**
+   → FastAPI OpenAPI spec generate karta hai Pydantic schemas + route decorators se. `/docs` pe Swagger UI, `/redoc` pe ReDoc. Manual docs nahi likhne padte.
+
+### 5.6 Common Errors + Fixes
+
+| Error | Cause | Fix |
+|---|---|---|
+| `422 Unprocessable Entity` | Pydantic validation fail | Error detail padho — exact field galat |
+| `401 Unauthorized` | API key missing/galat | Header `X-API-Key: dev-key` |
+| `409 Conflict` | Duplicate email/sheet_row_id | Existing data check karo |
+| `404 Not Found` | ID exist nahi karta | DB mein data hai? |
+| `ModuleNotFoundError` | Import galat | `app.api.routes` se import check karo |
+
+### 5.7 Run + Test
+
+```bash
+# Server start
+uvicorn app.main:app --reload
+
+# Swagger UI
+http://127.0.0.1:8000/docs
+
+# Health check (no auth)
+curl http://127.0.0.1:8000/health
+
+# Investor create (with API key)
+curl -X POST http://127.0.0.1:8000/api/v1/investors \
+  -H "X-API-Key: dev-key" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "Investor A", "email": "a@test.com"}'
+5.8 Deliverables
+☑ app/main.py — FastAPI app + lifespan
+☑ app/api/deps.py — get_db
+☑ app/core/security.py — verify_api_key
+☑ 9 Pydantic schema files
+☑ 8 route files (22 endpoints)
+☑ Swagger UI working
+☑ API key auth working
+☑ docs/phase-05-decisions.md
+☑ Git commit: feat(api): FastAPI layer with 22 endpoints, Pydantic schemas, API key auth
+text
+
+
+
+__________________________________________________________________________________________
+## Phase 06 — Sync + Validation + Dedup + Audit Logging
+
+### Status: ✅ Complete
+
+### 6.1 Folder Structure
+app/
+├── services/
+│ ├── validation_service.py # Pydantic row validation
+│ ├── sync_service.py # Sheets → MySQL pipeline
+│ └── audit_service.py # Audit log writer
+├── api/routes/
+│ └── sync.py # POST /sync, GET /sync/status
+└── schemas/
+└── sync.py # SyncResponse, SyncStatusResponse
+
+text
+
+### 6.2 Sync Pipeline Flow
+Google Sheets (4 tabs)
+│
+▼
+sheets_service.read_all_tabs() ← raw dicts
+│
+▼
+validate_rows() — Pydantic ← invalid rows reject + error message
+│
+▼
+Dedup check (app level) ← sheet_row_id / email / name
+│
+▼
+MySQL insert (valid + new rows) ← DB UNIQUE constraint backup
+│
+▼
+audit_service.log_action() ← sync record
+
+text
+
+### 6.3 Sync Order (FK Dependencies)
+
+**Order important hai:**
+1. **Investors** — no FK
+2. **Projects** — no FK
+3. **Transactions** — needs `project_id` (Projects pehle)
+4. **Budgets** — needs `project_id` (Projects pehle)
+
+Agar order galat → FK error. Ye dependency order hai.
+
+### 6.4 Dedup Strategy (Per Table)
+
+| Table | Dedup Key | DB Constraint |
+|---|---|---|
+| Investors | `email` | UNIQUE |
+| Projects | `name` | Application check |
+| Transactions | `sheet_row_id` = `{TabName}-{row_index}` | UNIQUE |
+| Budgets | `project_id + category` | Application check |
+
+**Defense in depth:** Application check (fast, friendly error) + DB UNIQUE (guarantee). Do levels.
+
+### 6.5 Validation Schemas
+
+| Schema | Fields | Validators |
+|---|---|---|
+| `InvestorRow` | name, email | min_length |
+| `ProjectRow` | name, description, budget_total, start_date | Decimal parse, gt=0 |
+| `TransactionRow` | project_name, type, category, amount, date, description | pattern `^(income\|expense)$`, Decimal parse, gt=0 |
+| `BudgetRow` | project_name, category, budgeted_amount | Decimal parse, gt=0 |
+
+**Cross-Q: "String se Decimal kaise?"**
+→ `@field_validator("amount", mode="before")` — Sheet se `"1,00,000"` string aata hai, `replace(",", "")` + `Decimal(str(v))` se convert. `mode="before"` matlab type conversion se pehle chalao.
+
+### 6.6 Audit Logging
+
+Har sync ke baad entry:
+```json
+{
+  "action": "sync",
+  "entity": "system",
+  "entity_id": null,
+  "details_json": {
+    "rows_fetched": 8,
+    "rows_inserted": 8,
+    "rows_skipped": 0,
+    "rows_errors": 0
+  }
+}
+Append-only — kabhi update/delete nahi. Compliance + debugging ke liye.
+
+6.7 Schema Decisions (Why)
+Decision	Reason	Alternative Rejected
+Pydantic validation over manual if-else	Declarative, single source of truth, structured errors	Manual — duplicate logic, bug-prone
+sheet_row_id = {TabName}-{row_index}	Immutable, human-readable, dedup key	UUID — random, debugging mushkil
+App check + DB UNIQUE (defense in depth)	App fast + DB guarantee	App-only — race condition risk
+Sync order: Investors → Projects → Transactions → Budgets	FK dependencies	Random — FK errors
+Per-tab separate commit	Partial success possible; idempotent retry	Single transaction — poora fail ho jaye
+validated=True sync ke waqt	Validation pass ho gaya — Pydantic se	False — Phase 06 mein invalid rows skip
+6.8 Cross-Questions & Answers
+Idempotency kaise ensure kiya?
+→ sheet_row_id UNIQUE + app-level dedup check. Do baar sync = same result. Defense in depth — app check fast, DB constraint guarantee.
+
+Sync order kyun important?
+→ FK dependencies: Investors → Projects → Transactions → Budgets. Transactions ko project_id chahiye — Projects pehle sync hone chahiye.
+
+Invalid row aaye toh?
+→ Pydantic reject karta hai, rows_errors count badhta hai, errors list mein message. Valid rows insert, invalid skip. Partial success — poora sync fail nahi.
+
+Sheet mein row insert ho jaye toh sheet_row_id shift?
+→ Row number shift hoga — naya row naya ID. Purana row ID preserve (jab tak delete na ho). Production mein Sheet ke hidden column mein explicit ID better. Honest tradeoff.
+
+Sync fail ho jaye mid-way toh?
+→ Har tab separate commit. Agar Transactions mein fail, Investors/Projects already save. Next sync pe Transactions retry — dedup ki wajah se already-saved skip. Idempotency = safe retry.
+
+Audit log mein kya record hota hai?
+→ Sync ke baad: action="sync", entity="system", details_json mein fetched/inserted/skipped/errors. Har sync ka record — compliance + debugging.
+
+Pydantic validation AI se kyun nahi?
+→ Determinism. AI probabilistic — same input pe different output. Validation 100% deterministic chahiye. AI sirf explanation/insight ke liye (Phase 08).
+
+6.9 Test Results
+Pehli sync:
+
+json
+{"rows_fetched": 8, "rows_inserted": 8, "rows_skipped": 0, "rows_errors": 0}
+Doosri sync (idempotency proof):
+
+json
+{"rows_fetched": 8, "rows_inserted": 0, "rows_skipped": 8, "rows_errors": 0}
+Sync status:
+
+json
+{"last_sync": "2026-12-28T10:05:00", "rows_fetched": 8, "rows_inserted": 0, "rows_skipped": 8, "rows_errors": 0}
+Audit log: 2 entries (ek har sync ka)
+
+6.10 Common Errors + Fixes
+Error	Cause	Fix
+Project not found	Transactions tab mein project name galat	Project name exact match karo
+Invalid amount	Sheet mein "abc" ya empty	Sheet data check karo
+rows_errors > 0	Validation fail	errors list padho — exact row + field
+sheet_row_id already exists	Duplicate — expected	Skip ho jayega, error nahi
+FK error
+
+
+_______________________________________________________________________________
+
+# Phase 07 — Reports & Charts (Matplotlib/Seaborn)
+
+### Status: ✅ Complete
+
+### 7.1 Folder Structure
+app/
+├── services/
+│ └── report_service.py # 4 chart functions + investor statement
+├── api/routes/
+│ └── reports.py # /charts, /investor/{id}, /summary
+└── schemas/
+└── report.py # SummaryResponse, InvestorReportResponse, ChartResponse
+
+reports/ # generated charts (gitignored)
+├── investment_pie.png
+├── expense_bar.png
+├── cashflow_line.png
+└── anomaly_scatter.png
+
+text
+
+### 7.2 Charts Generated
+
+| Chart | File | Kya Dikhata Hai |
+|---|---|---|
+| Investment split | `investment_pie.png` | Investor-wise investment % (pie) |
+| Expense comparison | `expense_bar.png` | Category-wise expense (bar) |
+| Cash flow trend | `cashflow_line.png` | Monthly in/out/balance (line) |
+| Anomaly scatter | `anomaly_scatter.png` | Transaction amounts scatter (Phase 08 base) |
+
+### 7.3 API Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/v1/reports/charts` | Saare 4 charts generate → paths return |
+| GET | `/api/v1/reports/investor/{id}` | Investor statement (JSON) |
+| GET | `/api/v1/reports/summary` | Full financial snapshot |
+
+### 7.4 Schema Decisions (Why)
+
+| Decision | Reason | Alternative Rejected |
+|---|---|---|
+| Matplotlib + Seaborn combo | Seaborn = pretty defaults, Matplotlib = fine control | Plotly — rejected (interactive, static kaafi v1) |
+| `matplotlib.use("Agg")` | Headless backend — server pe GUI nahi | Default backend — GUI window fail |
+| `plt.close(fig)` har chart ke baad | Memory leak se bachao | Close nahi — OOM risk |
+| `os.makedirs(REPORTS_DIR, exist_ok=True)` | Folder auto-create | Manual folder — forget ho jata |
+| Charts `reports/` folder mein | Gitignored — generated files | DB mein store — unnecessary |
+
+### 7.5 Cross-Questions & Answers
+
+1. **Charts server pe kaise banenge — GUI nahi hai?**
+   → `matplotlib.use("Agg")` — headless backend. Seedha PNG save. Server/container mein GUI nahi hota.
+
+2. **`plt.close(fig)` kyun zaroori?**
+   → Memory leak se bachao. Matplotlib figures memory mein rehte hain — 1000 charts ke baad OOM. Har chart ke baad close mandatory.
+
+3. **Chart empty kyun aa raha hai?**
+   → Data nahi hai — pehle sync karo (`POST /api/v1/sync`). Ya filter galat hai.
+
+4. **Charts kahan dikhenge?**
+   → `reports/` folder mein PNG files. Swagger response mein paths aate hain. Optional: StaticFiles mount karke browser mein.
+
+5. **Matplotlib vs Seaborn — dono kyun?**
+   → Matplotlib = base engine, fine control. Seaborn = statistical plots, prettier defaults, DataFrame-native. Combo: Seaborn se banate hain, Matplotlib se customize.
+
+6. **Interactive charts kyun nahi (Plotly)?**
+   → v1 ke liye static images kaafi. Plotly interactive hai par heavier. Roadmap mein add kar sakte hain.
+
+### 7.6 Test Results
+
+**`GET /api/v1/reports/charts`:**
+```json
+{
+  "charts": [
+    {"name": "investment_pie", "path": "reports/investment_pie.png"},
+    {"name": "expense_bar", "path": "reports/expense_bar.png"},
+    {"name": "cashflow_line", "path": "reports/cashflow_line.png"},
+    {"name": "anomaly_scatter", "path": "reports/anomaly_scatter.png"}
+  ]
+}
+GET /api/v1/reports/investor/1:
+
+json
+{
+  "investor_id": 1,
+  "name": "Investor A",
+  "email": "a@test.com",
+  "total_investment": 100000.0,
+  "ownership": {"Project Alpha": 20.0},
+  "generated_at": "2026-12-28T10:30:00"
+}
+7.7 Common Errors + Fixes
+Error	Cause	Fix
+No display name and no $DISPLAY	GUI backend use ho raha	matplotlib.use("Agg")
+Chart empty	Data nahi	Pehle sync karo
+FileNotFoundError: reports/	Folder nahi	os.makedirs(REPORTS_DIR, exist_ok=True)
+Memory leak	plt.close(fig) nahi	Har chart ke baad close
+MatplotlibDeprecationWarning	Seaborn palette	Warnings ignore kar sakte hain
+7.8 Deliverables
+☑ report_service.py — 4 chart functions + investor statement
+☑ reports.py route — /charts, /investor/{id}, /summary
+☑ report.py schema — updated
+☑ 4 PNG charts generate
+☑ Investor statement JSON
+☑ docs/phase-07-decisions.md
+☑ Git commit: feat(reports): 4 charts with Matplotlib/Seaborn + investor statement
+
+_________________________________________________________________________
+## Phase 08 — AI Engine (Anomaly Detection + Insights + Forecast + Approval)
+
+### Status: ✅ Complete
+
+### 8.1 Folder Structure
+app/
+├── services/
+│ └── ai_service.py # 2-layer AI: rules + LLM
+├── api/routes/
+│ └── ai.py # /analyze, /anomalies, /approve, /insights, /forecast
+└── schemas/
+└── ai.py # AnalyzeRequest, AnomalyResponse, ApprovalRequest, etc.
+
+text
+
+### 8.2 2-Layer AI Design
+Layer 1: Python Rules (deterministic, always runs)
+
+amount > 3 × category average → flag
+
+exact duplicate (description+amount) → flag
+
+budget deviation > 20% → flag
+
+Layer 2: LLM (Groq — llama-3.3-70b-versatile)
+
+Layer 1 flags ko explain karta hai (natural language)
+
+Period summary generate karta hai
+
+Forecast commentary
+
+STRICT: financial numbers LLM se nahi — sirf explanation
+
+Temperature = 0 (deterministic)
+
+Output: structured JSON
+
+text
+
+**Key principle:** Financial numbers **kabhi AI se nahi** — Python se. AI sirf **explain** karta hai.
+
+### 8.3 API Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/api/v1/ai/analyze` | Anomaly detection run (Layer 1 + Layer 2) |
+| GET | `/api/v1/ai/anomalies` | Flagged anomalies (pending approval) |
+| POST | `/api/v1/ai/approve/{id}` | Human approve/reject |
+| GET | `/api/v1/ai/insights` | AI-generated financial summary |
+| GET | `/api/v1/ai/forecast/{project_id}` | Cash flow forecast + commentary |
+
+### 8.4 Anomaly Rules (Layer 1)
+
+| Rule | Detection | Example |
+|---|---|---|
+| Amount spike | `amount > 3 × category average` | Labour 50k vs avg 5k → flag |
+| Duplicate pattern | Same `description + amount` | Two identical rows → flag |
+| Budget deviation | `|actual - budgeted| / budgeted > 20%` | 55k actual vs 50k budget → +10% (no flag), 65k → +30% (flag) |
+
+### 8.5 Human Approval Workflow
+AI analysis → ai_analyses table (status="pending")
+│
+▼
+GET /ai/anomalies (pending list)
+│
+▼
+POST /ai/approve/{id} (status="approved"/"rejected")
+│
+▼
+audit_logs entry (action="approve"/"reject")
+
+text
+
+**AI output direct apply nahi hota** — human verify karta hai. Compliance + trust.
+
+### 8.6 Schema Decisions (Why)
+
+| Decision | Reason | Alternative Rejected |
+|---|---|---|
+| 2-layer AI (rules + LLM) | Rules cheap/fast/deterministic; LLM explain karta hai | Sirf LLM — unreliable for flags, expensive |
+| Numbers Python se, LLM se nahi | Determinism, no hallucination, 100% accuracy | LLM calculate — probabilistic |
+| Temperature 0 | Deterministic output — same input, same output | Default temp — random |
+| Human approval workflow | Compliance + trust; AI direct apply nahi | Auto-apply — no oversight |
+| Rule-based fallback | Groq fail ho toh system kaam kare | No fallback — system down |
+| Structured JSON output | Pydantic validation; parse reliable | Free text — parse unreliable |
+
+### 8.7 Cross-Questions & Answers
+
+1. **Financial calculations AI se kyun nahi?**
+   → Determinism. AI probabilistic hai — same input pe different output. Financial data mein 100% accuracy chahiye. AI sirf explanation/insight ke liye.
+
+2. **AI hallucination se kaise bacha?**
+   → Numbers Python se, LLM sirf explanation. Pydantic validation. System prompt strict: "NEVER calculate." Output structured JSON.
+
+3. **Anomaly detection sirf LLM se kyun nahi?**
+   → Rules cheap, fast, deterministic, explainable. LLM expensive aur unreliable for flags. Rules flag karte hain, LLM explain karta hai. Layered approach — best of both.
+
+4. **Prompt injection kya hai? Risk hai?**
+   → Sheet data prompt mein jaata hai — sanitization. Output schema constraint. System prompt strict. Risk kam hai kyunki hum sirf aggregated data bhejte hain, raw user input nahi.
+
+5. **Groq fail ho jaye toh?**
+   → Fallback: rule-based explanation + `ai_model="rule-based-fallback"`. Graceful degradation. Retry logic bhi add kar sakte hain.
+
+6. **Temperature kya hai? Value?**
+   → 0.0–1.0 randomness. Financial explanations = deterministic chahiye → temperature 0.
+
+7. **Token limit cross ho jaye?**
+   → Chunking/summarization — batch mein bhejo. Abhi chhota data hai, issue nahi. Scale pe handle karna padega.
+
+8. **Human approval kyun?**
+   → AI output direct apply nahi — human verify karta hai. Compliance + trust. `status="pending"` → approve/reject. Audit log mein record.
+
+### 8.8 Test Results
+
+**`POST /api/v1/ai/analyze`:**
+```json
+{
+  "analysis_id": 1,
+  "anomalies": [
+    {
+      "type": "amount_spike",
+      "transaction_id": 5,
+      "category": "Labour",
+      "amount": 50000.0,
+      "category_avg": 5000.0,
+      "reason": "Amount 50000.00 is more than 3x category average 5000.00"
+    }
+  ],
+  "explanation": "The detected anomaly shows a Labour expense of 50,000 which is significantly higher than the category average of 5,000...",
+  "status": "pending"
+}
+POST /api/v1/ai/approve/1:
+
+json
+{"id": 1, "status": "approved"}
+Audit log: approve entry record
+
+8.9 Common Errors + Fixes
+Error	Cause	Fix
+GROQ_API_KEY missing	.env mein key nahi	Groq console se key lo, .env mein daalo
+Groq call failed	Network/quota	Fallback automatically — rule-based explanation
+404 Analysis not found	ID exist nahi	GET /ai/anomalies se valid ID lo
+No anomalies detected	Data clean hai	Normal — koi anomaly nahi
+Empty explanation	LLM fail	Fallback — rule-based explanation
+8.10 Deliverables
+☑ ai_service.py — Layer 1 rules + Layer 2 LLM
+☑ ai.py route — analyze, anomalies, approve, insights, forecast
+☑ ai.py schema — updated
+☑ GROQ_API_KEY .env mein
+☑ Anomaly detection + explanation working
+☑ Human approval + audit log
+☑ Insights + forecast
+☑ docs/phase-08-decisions.md
+☑ Git commit: feat(ai):
